@@ -306,11 +306,36 @@ map[gy*cols+gx]=player+1;
 }
 }
 
+function paintQueenShot(x,y,player){
+const dirs=[
+[1,0],[-1,0],[0,1],[0,-1],
+[ Math.SQRT1_2, Math.SQRT1_2],
+[ Math.SQRT1_2,-Math.SQRT1_2],
+[-Math.SQRT1_2, Math.SQRT1_2],
+[-Math.SQRT1_2,-Math.SQRT1_2]
+];
+const halfWidth=CELL;
+for(let gy=0;gy<rows;gy++){
+for(let gx=0;gx<cols;gx++){
+const cx=gx*CELL+CELL/2,cy=gy*CELL+CELL/2;
+const dx=cx-x,dy=cy-y;
+for(const [ux,uy] of dirs){
+const along=dx*ux+dy*uy;
+const across=Math.abs(dx*uy-dy*ux);
+if(along>=0&&across<=halfWidth){
+map[gy*cols+gx]=player+1;
+break;
+}
+}
+}
+}
+}
+
 function applyPaint(x,y,weapon,player,transmit){
 const w=weapons[weapon];
 if(!w)return;
 
-if(weapon===3||weapon===8){
+if(weapon===3){
 for(let i=0;i<5;i++){
 paintCircle(
 x+(Math.random()-.5)*w.r*3,
@@ -318,6 +343,8 @@ y+(Math.random()-.5)*w.r*3,
 w.r,player
 );
 }
+}else if(weapon===8){
+paintQueenShot(x,y,player);
 }else if(weapon===4){
 for(let a=0;a<Math.PI*2;a+=.15){
 paintCircle(
