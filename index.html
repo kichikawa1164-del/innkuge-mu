@@ -49,7 +49,7 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 <div id="result"></div>
 <div id="score">🔵 0%　🟣 0%</div>
 <div id="inkArea">
-<div id="inkText">インク：100 / 100</div>
+<div id="inkText">インク：500 / 500</div>
 <div id="inkBar"><div id="inkFill"></div></div>
 </div>
 <canvas id="field" width="900" height="600"></canvas>
@@ -75,9 +75,9 @@ const map=new Uint8Array(cols*rows);
 let peer=null,connection=null;
 let connected=false,isHost=false,myId=0;
 let selected=0,lastShot=0,lastSend=0;
-let ink=100,lastInkTime=performance.now();
+let ink=500,lastInkTime=performance.now();
 let matchEndAt=0,matchStarted=false,gameOver=false;
-const maxInk=100,regen=13;
+const maxInk=500,regen=13;
 
 const colors=["#16c9ff","#c65cff"];
 const players=[
