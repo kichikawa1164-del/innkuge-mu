@@ -36,6 +36,8 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 <h2>オンライン対戦</h2>
 <p>友達と同じ約束コードを入力！</p>
 <input id="roomCode" placeholder="約束コード" maxlength="20">
+<p>対戦時間（部屋を作る人が設定）</p>
+<select id="duration"><option value="60">1分</option><option value="180" selected>3分</option><option value="300">5分</option><option value="600">10分</option></select>
 <br>
 <button id="createBtn">部屋を作る</button>
 <button id="joinBtn">部屋に入る</button>
@@ -74,6 +76,7 @@ let peer=null,connection=null;
 let connected=false,isHost=false,myId=0;
 let selected=0,lastShot=0,lastSend=0;
 let ink=100,lastInkTime=performance.now();
+let matchEndAt=0,matchStarted=false,gameOver=false;
 const maxInk=100,regen=13;
 
 const colors=["#16c9ff","#c65cff"];
@@ -213,12 +216,20 @@ connection.on("data",data=>{
 if(!data||typeof data!=="object")return;
 
 if(data.type==="ready"){
-if(isHost){
-send({
-type:"initial",
-map:Array.from(map)
-});
+if(isHost&&!matchStarted){
+send({type:"initial",map:Array.from(map)});
+const seconds=Number(document.getElementById("duration").value);
+matchEndAt=Date.now()+seconds*1000;
+matchStarted=true;
+send({type:"start",endAt:matchEndAt});
+updateTimer();
 }
+}
+
+if(data.type==="start"&&!isHost&&Number.isFinite(data.endAt)){
+matchEndAt=data.endAt;
+matchStarted=true;
+updateTimer();
 }
 
 if(data.type==="initial"&&!isHost){
@@ -324,7 +335,7 @@ send({type:"paint",x,y,weapon});
 }
 
 function shoot(x,y){
-if(!connected)return;
+if(!connected||!matchStarted||gameOver)return;
 
 const now=Date.now();
 const w=weapons[selected];
@@ -372,7 +383,7 @@ players[myId].keys[e.key.toLowerCase()]=false;
 });
 
 function update(){
-if(!connected)return;
+if(!connected||gameOver)return;
 
 const p=players[myId],k=p.keys;
 const speed=4;
@@ -393,7 +404,7 @@ lastSend=Date.now();
 
 function draw(){
 if(!connected)return;
-
+if(matchStarted&&!gameOver&&Date.now()>=matchEndAt)finishMatch();
 update();
 
 const now=performance.now();
@@ -444,6 +455,25 @@ document.getElementById("score").textContent=
 
 requestAnimationFrame(draw);
 }
+
+function updateTimer(){
+if(!matchStarted||!matchEndAt)return;
+const left=Math.max(0,Math.ceil((matchEndAt-Date.now())/1000));
+document.getElementById("timer").textContent="残り時間 "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+}
+
+function finishMatch(){
+if(gameOver)return;
+gameOver=true;
+const a=map.reduce((n,v)=>n+(v===1?1:0),0);
+const b=map.reduce((n,v)=>n+(v===2?1:0),0);
+const result=document.getElementById("result");
+result.style.display="block";
+result.textContent=a===b?"引き分け！":(a>b?"🔵 青チームの勝ち！":"🟣 紫チームの勝ち！");
+document.getElementById("timer").textContent="TIME UP!";
+}
+
+setInterval(updateTimer,200);
 
 document.getElementById("createBtn").onclick=createRoom;
 document.getElementById("joinBtn").onclick=joinRoom;
