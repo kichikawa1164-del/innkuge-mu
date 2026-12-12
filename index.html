@@ -1,0 +1,448 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>INK BATTLE ONLINE</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101522;color:white;font-family:Arial,sans-serif;text-align:center}
+h1{color:#62eaff;text-shadow:0 0 15px #00cfff}
+button,input{padding:10px;border:1px solid #54dfff;border-radius:8px;background:#18283c;color:white;margin:4px;font-size:15px}
+button{cursor:pointer}
+button:hover{background:#245477}
+#game{display:none}
+canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-action:none}
+#weapons{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:700px;margin:10px auto}
+.weapon{padding:12px 3px;font-size:13px}
+.weapon.active{background:#087eaa;box-shadow:0 0 12px #00dfff}
+#status{color:#ffe66b;font-size:18px;margin:10px}
+#score{font-size:20px;margin:10px}
+#inkArea{max-width:500px;margin:12px auto}
+#inkBar{height:22px;border:2px solid white;border-radius:15px;overflow:hidden;background:#333}
+#inkFill{height:100%;width:100%;background:#16c9ff;transition:width .12s}
+#inkText{margin:5px}
+#controls{margin:10px}
+</style>
+</head>
+<body>
+<h1>INK BATTLE ONLINE</h1>
+
+<div id="lobby">
+<h2>オンライン対戦</h2>
+<p>友達と同じ約束コードを入力！</p>
+<input id="roomCode" placeholder="約束コード" maxlength="20">
+<br>
+<button id="createBtn">部屋を作る</button>
+<button id="joinBtn">部屋に入る</button>
+<div id="status">接続待機中</div>
+</div>
+
+<div id="game">
+<div id="score">🔵 0%　🟣 0%</div>
+<div id="inkArea">
+<div id="inkText">インク：100 / 100</div>
+<div id="inkBar"><div id="inkFill"></div></div>
+</div>
+<canvas id="field" width="900" height="600"></canvas>
+<div id="weapons"></div>
+<div id="controls">
+<p>移動：W A S D / 矢印キー</p>
+<p>塗る：クリック / スペース</p>
+<p>武器変更：数字キー 1～9・0</p>
+</div>
+</div>
+
+<script>
+const canvas=document.getElementById("field");
+const ctx=canvas.getContext("2d");
+const statusBox=document.getElementById("status");
+const lobby=document.getElementById("lobby");
+const game=document.getElementById("game");
+
+const W=900,H=600,CELL=6;
+const cols=W/CELL,rows=H/CELL;
+const map=new Uint8Array(cols*rows);
+
+let peer=null,connection=null;
+let connected=false,isHost=false,myId=0;
+let selected=0,lastShot=0,lastSend=0;
+let ink=100,lastInkTime=performance.now();
+const maxInk=100,regen=13;
+
+const colors=["#16c9ff","#c65cff"];
+const players=[
+{x:120,y:300,color:colors[0],keys:{}},
+{x:780,y:300,color:colors[1],keys:{}}
+];
+
+const names=[
+"通常ショット","ワイドショット","大玉","連射","円形ショット",
+"ライン","拡散ショット","大爆発","小型連射","巨大塗り"
+];
+
+const weapons=[
+{r:15,cost:5,cool:180},
+{r:35,cost:14,cool:500},
+{r:55,cost:23,cool:850},
+{r:12,cost:2,cool:100},
+{r:45,cost:19,cool:600},
+{r:12,cost:12,cool:350},
+{r:30,cost:15,cool:450},
+{r:70,cost:35,cool:1300},
+{r:9,cost:1,cool:65},
+{r:90,cost:55,cool:1800}
+];
+
+const weaponBox=document.getElementById("weapons");
+
+names.forEach((name,i)=>{
+const b=document.createElement("button");
+b.className="weapon";
+b.textContent=(i===9?"0":i+1)+"："+name;
+b.onclick=()=>selectWeapon(i);
+weaponBox.appendChild(b);
+});
+
+function selectWeapon(i){
+selected=i;
+document.querySelectorAll(".weapon").forEach((b,n)=>{
+b.classList.toggle("active",n===i);
+});
+}
+
+selectWeapon(0);
+
+function setStatus(s){
+statusBox.textContent=s;
+}
+
+function updateInkUI(){
+document.getElementById("inkFill").style.width=ink+"%";
+document.getElementById("inkText").textContent=
+"インク："+Math.floor(ink)+" / "+maxInk;
+}
+
+function validCode(code){
+return /^[a-zA-Z0-9_-]{3,20}$/.test(code);
+}
+
+function createRoom(){
+const code=document.getElementById("roomCode").value.trim();
+if(!validCode(code)){
+setStatus("約束コードは英数字・_・-の3～20文字！");
+return;
+}
+if(!window.Peer){
+setStatus("通信ライブラリを読み込めませんでした");
+return;
+}
+
+isHost=true;
+setStatus("部屋を作成中...");
+
+peer=new Peer("inkbattle-"+code);
+
+peer.on("open",()=>{
+setStatus("部屋作成成功！友達の接続を待っています");
+});
+
+peer.on("connection",conn=>{
+if(connection){
+conn.close();
+return;
+}
+connection=conn;
+setupConnection();
+});
+
+peer.on("error",e=>{
+setStatus("接続エラー："+e.type);
+});
+}
+
+function joinRoom(){
+const code=document.getElementById("roomCode").value.trim();
+if(!validCode(code)){
+setStatus("約束コードは英数字・_・-の3～20文字！");
+return;
+}
+if(!window.Peer){
+setStatus("通信ライブラリを読み込めませんでした");
+return;
+}
+
+isHost=false;
+setStatus("部屋に接続中...");
+
+peer=new Peer();
+
+peer.on("open",()=>{
+connection=peer.connect("inkbattle-"+code,{reliable:true});
+setupConnection();
+});
+
+peer.on("error",e=>{
+setStatus("接続エラー："+e.type);
+});
+}
+
+function setupConnection(){
+connection.on("open",()=>{
+connected=true;
+myId=isHost?0:1;
+
+players[myId].x=myId===0?120:780;
+players[myId].y=300;
+
+lobby.style.display="none";
+game.style.display="block";
+
+connection.send({type:"ready"});
+setStatus("接続成功！");
+requestAnimationFrame(draw);
+});
+
+connection.on("data",data=>{
+if(!data||typeof data!=="object")return;
+
+if(data.type==="ready"){
+if(isHost){
+send({
+type:"initial",
+map:Array.from(map)
+});
+}
+}
+
+if(data.type==="initial"&&!isHost){
+if(Array.isArray(data.map)&&data.map.length===map.length){
+map.set(data.map);
+}
+}
+
+if(data.type==="move"){
+const p=players[1-myId];
+if(Number.isFinite(data.x)&&Number.isFinite(data.y)){
+p.x=Math.max(15,Math.min(W-15,data.x));
+p.y=Math.max(15,Math.min(H-15,data.y));
+}
+}
+
+if(data.type==="paint"){
+if(Number.isFinite(data.x)&&Number.isFinite(data.y)
+&&Number.isInteger(data.weapon)
+&&data.weapon>=0&&data.weapon<10){
+applyPaint(data.x,data.y,data.weapon,1-myId,false);
+}
+}
+});
+
+connection.on("close",()=>{
+connected=false;
+setStatus("友達との接続が切れました");
+});
+
+connection.on("error",()=>{
+setStatus("通信エラー");
+});
+}
+
+function send(data){
+if(connection&&connection.open){
+connection.send(data);
+}
+}
+
+function paintCircle(x,y,r,player){
+const minX=Math.max(0,Math.floor((x-r)/CELL));
+const maxX=Math.min(cols-1,Math.ceil((x+r)/CELL));
+const minY=Math.max(0,Math.floor((y-r)/CELL));
+const maxY=Math.min(rows-1,Math.ceil((y+r)/CELL));
+
+for(let gy=minY;gy<=maxY;gy++){
+for(let gx=minX;gx<=maxX;gx++){
+const cx=gx*CELL+CELL/2;
+const cy=gy*CELL+CELL/2;
+if((cx-x)**2+(cy-y)**2<=r*r){
+map[gy*cols+gx]=player+1;
+}
+}
+}
+}
+
+function applyPaint(x,y,weapon,player,transmit){
+const w=weapons[weapon];
+if(!w)return;
+
+if(weapon===3||weapon===8){
+for(let i=0;i<5;i++){
+paintCircle(
+x+(Math.random()-.5)*w.r*3,
+y+(Math.random()-.5)*w.r*3,
+w.r,player
+);
+}
+}else if(weapon===4){
+for(let a=0;a<Math.PI*2;a+=.15){
+paintCircle(
+x+Math.cos(a)*w.r*.7,
+y+Math.sin(a)*w.r*.7,
+w.r*.4,player
+);
+}
+}else if(weapon===5){
+const target=players[1-player];
+for(let t=0;t<=1;t+=.025){
+paintCircle(
+x+(target.x-x)*t,
+y+(target.y-y)*t,
+w.r,player
+);
+}
+}else if(weapon===6){
+for(let a=0;a<Math.PI*2;a+=Math.PI/5){
+paintCircle(
+x+Math.cos(a)*w.r*.7,
+y+Math.sin(a)*w.r*.7,
+w.r*.55,player
+);
+}
+}else{
+paintCircle(x,y,w.r,player);
+}
+
+if(transmit){
+send({type:"paint",x,y,weapon});
+}
+}
+
+function shoot(x,y){
+if(!connected)return;
+
+const now=Date.now();
+const w=weapons[selected];
+
+if(now-lastShot<w.cool)return;
+
+if(ink<w.cost){
+setStatus("インク不足！回復を待とう！");
+return;
+}
+
+lastShot=now;
+ink-=w.cost;
+updateInkUI();
+
+applyPaint(x,y,selected,myId,true);
+}
+
+canvas.addEventListener("pointerdown",e=>{
+if(!connected)return;
+const rect=canvas.getBoundingClientRect();
+const x=(e.clientX-rect.left)*W/rect.width;
+const y=(e.clientY-rect.top)*H/rect.height;
+shoot(x,y);
+});
+
+document.addEventListener("keydown",e=>{
+const key=e.key.toLowerCase();
+
+if("1234567890".includes(key)){
+selectWeapon(key==="0"?9:Number(key)-1);
+}
+
+players[myId].keys[key]=true;
+
+if(key===" "){
+e.preventDefault();
+const p=players[myId];
+shoot(p.x,p.y);
+}
+});
+
+document.addEventListener("keyup",e=>{
+players[myId].keys[e.key.toLowerCase()]=false;
+});
+
+function update(){
+if(!connected)return;
+
+const p=players[myId],k=p.keys;
+const speed=4;
+
+if(k["w"]||k["arrowup"])p.y-=speed;
+if(k["s"]||k["arrowdown"])p.y+=speed;
+if(k["a"]||k["arrowleft"])p.x-=speed;
+if(k["d"]||k["arrowright"])p.x+=speed;
+
+p.x=Math.max(15,Math.min(W-15,p.x));
+p.y=Math.max(15,Math.min(H-15,p.y));
+
+if(Date.now()-lastSend>50){
+send({type:"move",x:p.x,y:p.y});
+lastSend=Date.now();
+}
+}
+
+function draw(){
+if(!connected)return;
+
+update();
+
+const now=performance.now();
+ink=Math.min(maxInk,ink+(now-lastInkTime)/1000*regen);
+lastInkTime=now;
+updateInkUI();
+
+ctx.clearRect(0,0,W,H);
+
+for(let y=0;y<rows;y++){
+for(let x=0;x<cols;x++){
+const v=map[y*cols+x];
+if(v){
+ctx.fillStyle=colors[v-1];
+ctx.fillRect(x*CELL,y*CELL,CELL,CELL);
+}
+}
+}
+
+for(let i=0;i<2;i++){
+const p=players[i];
+
+ctx.beginPath();
+ctx.arc(p.x,p.y,15,0,Math.PI*2);
+ctx.fillStyle=p.color;
+ctx.fill();
+
+ctx.lineWidth=3;
+ctx.strokeStyle="white";
+ctx.stroke();
+
+ctx.fillStyle="white";
+ctx.font="bold 13px Arial";
+ctx.fillText(i===myId?"YOU":"FRIEND",p.x-22,p.y-23);
+}
+
+let a=0,b=0;
+for(const v of map){
+if(v===1)a++;
+if(v===2)b++;
+}
+
+const total=map.length;
+
+document.getElementById("score").textContent=
+"🔵 "+(a/total*100).toFixed(1)+"%　🟣 "+
+(b/total*100).toFixed(1)+"%";
+
+requestAnimationFrame(draw);
+}
+
+document.getElementById("createBtn").onclick=createRoom;
+document.getElementById("joinBtn").onclick=joinRoom;
+</script>
+</body>
+</html>
