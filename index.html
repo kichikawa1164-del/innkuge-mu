@@ -163,6 +163,29 @@ setStatus("AI対戦スタート！");updateTimer();lastInkTime=performance.now()
 requestAnimationFrame(draw);
 }
 
+let connectionTimeout=null;
+
+function clearConnectionTimeout(){
+if(connectionTimeout){
+clearTimeout(connectionTimeout);
+connectionTimeout=null;
+}
+}
+
+function showPeerError(e){
+const type=e&&e.type?e.type:"unknown";
+const messages={
+"unavailable-id":"この約束コードは使用中です。別のコードで部屋を作ってね。",
+"peer-unavailable":"その部屋が見つかりません。部屋を作った人にコードを確認してね。",
+"network":"通信サーバーに接続できません。ネット接続を確認してね。",
+"server-error":"通信サーバーでエラーが発生しました。少し待って再試行してね。",
+"browser-incompatible":"このブラウザーでは通信できません。",
+"ssl-unavailable":"安全な通信を開始できませんでした。HTTPSのページを開いてね。"
+};
+setStatus(messages[type]||("接続エラー："+type));
+clearConnectionTimeout();
+}
+
 function createRoom(){
 const code=document.getElementById("roomCode").value.trim();
 if(!validCode(code)){
@@ -170,17 +193,17 @@ setStatus("約束コードは英数字・_・-の3～20文字！");
 return;
 }
 if(!window.Peer){
-setStatus("通信ライブラリを読み込めませんでした");
+setStatus("通信ライブラリを読み込めませんでした。ページを再読み込みしてね。");
 return;
 }
-
+if(peer&&!peer.destroyed)peer.destroy();
+connection=null;connected=false;matchStarted=false;gameOver=false;
 isHost=true;
-setStatus("部屋を作成中...");
-
-peer=new Peer("inkbattle-"+code);
+setStatus("通信サーバーに接続中...");
+peer=new Peer("inkbattle-"+code,{debug:1});
 
 peer.on("open",()=>{
-setStatus("部屋作成成功！友達の接続を待っています");
+setStatus("部屋作成成功！友達が同じコードで入るのを待っています。");
 });
 
 peer.on("connection",conn=>{
@@ -192,8 +215,9 @@ connection=conn;
 setupConnection();
 });
 
-peer.on("error",e=>{
-setStatus("接続エラー："+e.type);
+peer.on("error",showPeerError);
+peer.on("disconnected",()=>{
+if(!connected)setStatus("通信サーバーとの接続が切れました。再読み込みしてね。");
 });
 }
 
@@ -204,27 +228,36 @@ setStatus("約束コードは英数字・_・-の3～20文字！");
 return;
 }
 if(!window.Peer){
-setStatus("通信ライブラリを読み込めませんでした");
+setStatus("通信ライブラリを読み込めませんでした。ページを再読み込みしてね。");
 return;
 }
-
+if(peer&&!peer.destroyed)peer.destroy();
+connection=null;connected=false;matchStarted=false;gameOver=false;
 isHost=false;
-setStatus("部屋に接続中...");
-
-peer=new Peer();
+setStatus("通信サーバーに接続中...");
+peer=new Peer(undefined,{debug:1});
 
 peer.on("open",()=>{
+setStatus("部屋を検索中...");
 connection=peer.connect("inkbattle-"+code,{reliable:true});
 setupConnection();
+connectionTimeout=setTimeout(()=>{
+if(!connected){
+setStatus("接続できません。部屋を作った人が先に『部屋を作る』を押したか、約束コードが同じか確認してね。");
+if(connection)connection.close();
+}
+},12000);
 });
 
-peer.on("error",e=>{
-setStatus("接続エラー："+e.type);
+peer.on("error",showPeerError);
+peer.on("disconnected",()=>{
+if(!connected)setStatus("通信サーバーとの接続が切れました。再読み込みしてね。");
 });
 }
 
 function setupConnection(){
 connection.on("open",()=>{
+clearConnectionTimeout();
 connected=true;
 myId=isHost?0:1;
 
@@ -296,8 +329,9 @@ connected=false;
 setStatus("友達との接続が切れました");
 });
 
-connection.on("error",()=>{
-setStatus("通信エラー");
+connection.on("error",e=>{
+clearConnectionTimeout();
+setStatus("通信エラー："+(e&&e.type?e.type:"unknown"));
 });
 }
 
