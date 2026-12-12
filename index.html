@@ -25,6 +25,8 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 #inkFill{height:100%;width:100%;background:#16c9ff;transition:width .12s}
 #inkText{margin:5px}
 #controls{margin:10px}
+#timer{font-size:28px;font-weight:bold;color:#ffe66b;margin:8px}
+#result{display:none;font-size:25px;color:#ffe66b;margin:15px}
 </style>
 </head>
 <body>
@@ -41,6 +43,8 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 </div>
 
 <div id="game">
+<div id="timer">試合開始待ち</div>
+<div id="result"></div>
 <div id="score">🔵 0%　🟣 0%</div>
 <div id="inkArea">
 <div id="inkText">インク：100 / 100</div>
