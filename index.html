@@ -108,7 +108,7 @@ const weaponBox=document.getElementById("weapons");
 names.forEach((name,i)=>{
 const b=document.createElement("button");
 b.className="weapon";
-b.textContent=(i===9?"0":i+1)+"："+name;
+b.textContent=(i===9?"0":i+1)+"："+name+"（インク "+weapons[i].cost+"）";
 b.onclick=()=>selectWeapon(i);
 weaponBox.appendChild(b);
 });
