@@ -36,6 +36,12 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 <h2>オンライン対戦</h2>
 <p>友達と同じ約束コードを入力！</p>
 <input id="roomCode" placeholder="約束コード" maxlength="20">
+<div id="colorSettings" style="margin:14px auto;padding:12px;border:1px solid #54dfff;border-radius:12px;max-width:420px">
+<strong>🎨 自分のインク色</strong><br>
+<input id="teamColor" type="color" value="#16c9ff" style="width:76px;height:45px;padding:3px;vertical-align:middle">
+<span id="teamColorText">#16C9FF</span>
+<p style="font-size:13px;margin:6px">部屋を作る人・参加する人が、それぞれ自分の色を設定できるよ！</p>
+</div>
 <p>対戦時間（部屋を作る人が設定）</p>
 <select id="duration"><option value="60">1分</option><option value="180" selected>3分</option><option value="300">5分</option><option value="600">10分</option></select>
 <p>AIの強さ（1～30・初期値10）</p>
@@ -141,6 +147,9 @@ return /^[a-zA-Z0-9_-]{3,20}$/.test(code);
 }
 
 function startAIMatch(){
+colors[0]=document.getElementById("teamColor").value;
+players[0].color=colors[0];
+document.getElementById("teamColorText").textContent=colors[0].toUpperCase();
 aiMode=true;aiStrength=Math.max(1,Math.min(30,Number(document.getElementById("aiStrength").value)||10));connected=true;isHost=false;myId=0;
 players[0].x=150;players[0].y=300;
 players[1].x=750;players[1].y=300;
@@ -221,11 +230,15 @@ myId=isHost?0:1;
 
 players[myId].x=myId===0?120:780;
 players[myId].y=300;
+colors[myId]=document.getElementById("teamColor").value;
+players[myId].color=colors[myId];
+document.getElementById("teamColorText").textContent=colors[myId].toUpperCase();
 
 lobby.style.display="none";
 game.style.display="block";
 
 connection.send({type:"ready"});
+send({type:"color",color:colors[myId]});
 setStatus("接続成功！");
 requestAnimationFrame(draw);
 });
@@ -254,6 +267,11 @@ if(data.type==="initial"&&!isHost){
 if(Array.isArray(data.map)&&data.map.length===map.length){
 map.set(data.map);
 }
+}
+
+if(data.type==="color"&&/^#[0-9a-fA-F]{6}$/.test(data.color)){
+colors[1-myId]=data.color;
+players[1-myId].color=data.color;
 }
 
 if(data.type==="move"){
@@ -541,6 +559,15 @@ document.getElementById("timer").textContent="TIME UP!";
 }
 
 setInterval(updateTimer,200);
+
+document.getElementById("teamColor").addEventListener("input",e=>{
+const color=e.target.value;
+document.getElementById("teamColorText").textContent=color.toUpperCase();
+if(!connected)return;
+colors[myId]=color;
+players[myId].color=color;
+send({type:"color",color});
+});
 
 document.getElementById("createBtn").onclick=createRoom;
 document.getElementById("joinBtn").onclick=joinRoom;
