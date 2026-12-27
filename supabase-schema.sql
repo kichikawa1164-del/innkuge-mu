@@ -69,6 +69,17 @@ drop trigger if exists on_inkbattle_user_created on auth.users;
 create trigger on_inkbattle_user_created after insert on auth.users
 for each row execute procedure public.create_inkbattle_profile();
 
+-- Backfill accounts that were created before this schema was installed.
+insert into public.profiles(id,username,display_name)
+select u.id,
+       coalesce(u.raw_user_meta_data->>'username',split_part(u.email,'@',1)),
+       coalesce(u.raw_user_meta_data->>'username',split_part(u.email,'@',1))
+from auth.users u
+on conflict(id) do nothing;
+insert into public.player_stats(user_id) select id from auth.users on conflict do nothing;
+insert into public.user_settings(user_id) select id from auth.users on conflict do nothing;
+insert into public.user_skins(user_id,skin_id) select id,'default' from auth.users on conflict do nothing;
+
 alter table public.profiles enable row level security;
 alter table public.player_stats enable row level security;
 alter table public.weapon_usage enable row level security;
