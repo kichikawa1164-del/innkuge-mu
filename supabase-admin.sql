@@ -76,3 +76,4 @@ select
   coalesce(u.raw_user_meta_data->>'username', split_part(u.email,'@',1)) as admin_username
 from public.game_admins a
 join auth.users u on u.id = a.user_id;
+
