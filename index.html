@@ -49,6 +49,7 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 </div>
 <div id="accountBar" style="display:none">
 <span id="signedInName"></span>
+<button id="openDashboardBtn" type="button">マイアカウント</button>
 <button id="signOutBtn" type="button">ログアウト</button>
 </div><div id="accountDashboard" style="display:none;max-width:900px;margin:12px auto;padding:14px;border:1px solid #54dfff;border-radius:14px;background:#131f30">
 <h2>👤 マイアカウント</h2>
@@ -303,15 +304,18 @@ setDashMessage(error?"保存失敗："+error.message:"プロフィールを保�
 }
 async function loadFriends(){
 const uid=currentAuthUser.id;
-const {data,error}=await supabaseClient.from("friend_requests").select("id,sender_id,receiver_id,status,profiles_sender:profiles!friend_requests_sender_id_fkey(username,display_name),profiles_receiver:profiles!friend_requests_receiver_id_fkey(username,display_name)").or("sender_id.eq."+uid+",receiver_id.eq."+uid);
+const {data,error}=await supabaseClient.from("friend_requests").select("id,sender_id,receiver_id,status").or("sender_id.eq."+uid+",receiver_id.eq."+uid);
 const box=document.getElementById("friendsText");box.innerHTML="";
 if(error){box.textContent="フレンド情報を読み込めないよ。";return;}
+const ids=[...new Set((data||[]).map(row=>row.sender_id===uid?row.receiver_id:row.sender_id))];
+const profiles=ids.length?await supabaseClient.from("profiles").select("id,username,display_name").in("id",ids):{data:[]};
+const byId=new Map((profiles.data||[]).map(p=>[p.id,p]));
 (data||[]).forEach(row=>{
-const other=row.sender_id===uid?row.profiles_receiver:row.profiles_sender;
+const other=byId.get(row.sender_id===uid?row.receiver_id:row.sender_id);
 const line=document.createElement("div");
 line.textContent=(other?.display_name||other?.username||"ユーザー")+" — "+(row.status==="accepted"?"フレンド":row.status==="pending"?(row.receiver_id===uid?"申請が届いている":"申請中"):"拒否");
 if(row.status==="pending"&&row.receiver_id===uid){
-const b=document.createElement("button");b.textContent="承認";b.onclick=async()=>{await supabaseClient.from("friend_requests").update({status:"accepted"}).eq("id",row.id);loadFriends();};line.appendChild(b);
+const b=document.createElement("button");b.textContent="承認";b.onclick=async()=>{const result=await supabaseClient.from("friend_requests").update({status:"accepted"}).eq("id",row.id);if(result.error)setDashMessage("承認できなかった："+result.error.message);loadFriends();};line.appendChild(b);
 }
 box.appendChild(line);
 });
@@ -350,6 +354,7 @@ if(!error)document.getElementById("teamColor").value=inkColor;
 setDashMessage(error?"設定保存失敗："+error.message:"設定をクラウドに保存したよ！");
 }
 document.getElementById("refreshAccountBtn").onclick=loadAccountDashboard;
+document.getElementById("openDashboardBtn").onclick=()=>{document.getElementById("accountDashboard").style.display="block";loadAccountDashboard();};
 document.getElementById("toggleDashboardBtn").onclick=()=>{document.getElementById("accountDashboard").style.display="none";};
 document.getElementById("saveProfileBtn").onclick=saveProfile;
 document.getElementById("addFriendBtn").onclick=addFriend;
