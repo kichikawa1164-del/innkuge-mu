@@ -49,7 +49,7 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 </div>
 <div id="accountBar" style="display:none">
 <span id="signedInName"></span>
-<button id="openDashboardBtn" type="button">マイアカウント</button>
+<button id="openDashboardBtn" type="button">マイアカウント</button><button id="openAdminBtn" type="button" style="display:none">🛡️ 管理画面</button>
 <button id="signOutBtn" type="button">ログアウト</button>
 </div><div id="accountDashboard" style="display:none;max-width:900px;margin:12px auto;padding:14px;border:1px solid #54dfff;border-radius:14px;background:#131f30">
 <h2>👤 マイアカウント</h2>
@@ -81,6 +81,18 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 <div id="settingsPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
 <h3>💾 セーブ・設定</h3><label>インク色 <input id="savedColorInput" type="color" value="#16c9ff"></label><button type="button" id="saveSettingsBtn">設定を保存</button><div id="saveMessage"></div>
 </div>
+</div>
+
+<div id="adminPanel" style="display:none;max-width:1000px;margin:14px auto;padding:16px;border:1px solid #ffca62;border-radius:14px;background:#211d2a;box-shadow:0 0 18px #ffb52b33">
+<h2 style="color:#ffd477">🛡️ 管理画面</h2>
+<p style="font-size:13px;color:#c9c3d3">統計データの異常を検出する補助画面。疑いは証拠ではないため、自動BANはしません。</p>
+<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+<button id="adminRefreshBtn" type="button">🔄 再読み込み</button>
+<button id="adminCloseBtn" type="button">閉じる</button>
+</div>
+<div id="adminStatus" style="margin:10px;color:#ffe6a8">管理者権限を確認中...</div>
+<div id="adminSummary" style="margin:10px"></div>
+<div id="adminPlayerList" style="text-align:left"></div>
 </div>
 
 <div id="lobby">
@@ -162,11 +174,14 @@ accountBar.style.display="block";
 document.getElementById("accountDashboard").style.display="block";
 document.getElementById("signedInName").textContent="ログイン中："+signedInUsername;
 lobby.style.display="block";
+loadAdminPanel();
 loadAccountDashboard();
 }else{
 signedInUsername="";
 currentProfile=null;
 document.getElementById("accountDashboard").style.display="none";
+document.getElementById("adminPanel").style.display="none";
+document.getElementById("openAdminBtn").style.display="none";
 authPanel.style.display="block";
 accountBar.style.display="none";
 lobby.style.display="none";
@@ -362,6 +377,78 @@ document.getElementById("saveProfileBtn").onclick=saveProfile;
 document.getElementById("addFriendBtn").onclick=addFriend;
 document.getElementById("saveSkinBtn").onclick=saveSkin;
 document.getElementById("saveSettingsBtn").onclick=saveAccountSettings;
+
+
+async function loadAdminPanel(){
+const button=document.getElementById("openAdminBtn");
+const panel=document.getElementById("adminPanel");
+if(!currentAuthUser){button.style.display="none";panel.style.display="none";return;}
+const {data:allowed,error}=await supabaseClient.rpc("is_game_admin");
+if(error||allowed!==true){button.style.display="none";panel.style.display="none";return;}
+button.style.display="inline-block";
+document.getElementById("adminStatus").textContent="管理者としてログイン中："+signedInUsername;
+if(panel.style.display!=="none")await refreshAdminData();
+}
+async function refreshAdminData(){
+const status=document.getElementById("adminStatus");
+const list=document.getElementById("adminPlayerList");
+const summary=document.getElementById("adminSummary");
+status.textContent="プレイヤー情報を読み込み中...";
+list.replaceChildren();summary.textContent="";
+const [pRes,sRes,rRes]=await Promise.all([
+supabaseClient.from("profiles").select("id,username,display_name,avatar,created_at").order("created_at",{ascending:false}).limit(500),
+supabaseClient.from("player_stats").select("user_id,wins,losses,draws,matches,painted_cells,updated_at").limit(500),
+supabaseClient.from("cheat_reviews").select("user_id,status,note,updated_at")
+]);
+if(pRes.error||sRes.error||rRes.error){
+status.textContent="読み込み失敗："+(pRes.error?.message||sRes.error?.message||rRes.error?.message||"不明なエラー");
+return;
+}
+const statsById=new Map((sRes.data||[]).map(x=>[x.user_id,x]));
+const reviewsById=new Map((rRes.data||[]).map(x=>[x.user_id,x]));
+const flagged=[];
+for(const p of (pRes.data||[])){
+const st=statsById.get(p.id)||{wins:0,losses:0,draws:0,matches:0,painted_cells:0};
+const reasons=[];
+const recorded=(Number(st.wins)||0)+(Number(st.losses)||0)+(Number(st.draws)||0);
+if(recorded>Number(st.matches||0))reasons.push("勝敗合計が試合数を超えている");
+if(Number(st.wins||0)>Number(st.matches||0))reasons.push("勝利数が試合数を超えている");
+if(Number(st.painted_cells||0)>Number(st.matches||0)*15000)reasons.push("塗りマス数が理論上限を超えている");
+if(reasons.length)flagged.push({profile:p,stats:st,reasons,review:reviewsById.get(p.id)});
+}
+summary.textContent="登録プレイヤー："+pRes.data.length+"人 ／ 要確認："+flagged.length+"人";
+if(!flagged.length){
+const empty=document.createElement("p");empty.textContent="現在、統計上の明確な矛盾は見つかっていないよ。";list.appendChild(empty);
+}else{
+for(const item of flagged){
+const card=document.createElement("section");
+card.style.cssText="border:1px solid #765c37;border-radius:10px;padding:12px;margin:10px 0;background:#2a2530";
+const title=document.createElement("h3");
+title.textContent=(item.profile.avatar||"")+(item.profile.display_name||item.profile.username)+" (@"+item.profile.username+")";
+const stats=document.createElement("p");
+stats.textContent="勝 "+item.stats.wins+" / 敗 "+item.stats.losses+" / 分 "+item.stats.draws+" / 試合 "+item.stats.matches+" / 塗り "+item.stats.painted_cells;
+const reason=document.createElement("p");reason.textContent="検出理由："+item.reasons.join("、");reason.style.color="#ffd477";
+const review=document.createElement("p");review.textContent="調査状態："+(item.review?.status||"未確認")+(item.review?.note?" — "+item.review.note:"");
+const actions=document.createElement("div");
+for(const [value,label] of [["investigating","調査中"],["cleared","問題なし"],["watch","要注意"]]){
+const b=document.createElement("button");b.type="button";b.textContent=label;
+b.onclick=()=>setCheatReview(item.profile.id,value);
+actions.appendChild(b);
+}
+card.append(title,stats,reason,review,actions);list.appendChild(card);
+}
+}
+status.textContent="確認完了。検出は統計上の矛盾チェックであり、不正の断定ではありません。";
+}
+async function setCheatReview(userId,state){
+const note=state==="cleared"?"管理者が確認済み":state==="watch"?"継続確認が必要":"管理者が調査中";
+const {error}=await supabaseClient.from("cheat_reviews").upsert({user_id:userId,status:state,note,updated_by:currentAuthUser.id,updated_at:new Date().toISOString()},{onConflict:"user_id"});
+if(error){document.getElementById("adminStatus").textContent="更新失敗："+error.message;return;}
+await refreshAdminData();
+}
+document.getElementById("openAdminBtn").onclick=async()=>{document.getElementById("adminPanel").style.display="block";await refreshAdminData();};
+document.getElementById("adminRefreshBtn").onclick=refreshAdminData;
+document.getElementById("adminCloseBtn").onclick=()=>{document.getElementById("adminPanel").style.display="none";};
 
 const lobby=document.getElementById("lobby");
 const game=document.getElementById("game");
