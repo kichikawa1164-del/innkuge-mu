@@ -56,24 +56,40 @@ begin
   end if;
 end $$;
 
--- Only the separate account named koasa2546-admin is an administrator.
--- Create/sign in to that account first, then run this SQL in the Supabase SQL Editor.
--- Remove any previous accidental admin grant from the normal koasa2546 player account.
-delete from public.game_admins
-where user_id in (
-  select id from auth.users
-  where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546'
-);
+-- Resolve the admin username only when it matches exactly one Auth account.
+-- The permission itself is stored against that account's immutable UUID.
+-- If duplicate usernames exist, this block stops instead of granting access to all of them.
+do $$
+declare
+  matching_ids uuid[];
+begin
+  -- Remove any previous accidental admin grant for the normal player username.
+  delete from public.game_admins
+  where user_id in (
+    select id from auth.users
+    where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546'
+  );
 
--- Grant admin access to koasa2546-admin.
-insert into public.game_admins(user_id)
-select id from auth.users
-where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546-admin'
-on conflict (user_id) do nothing;
+  select array_agg(id)
+    into matching_ids
+  from auth.users
+  where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546-admin';
 
--- Check the result: this should return exactly the admin account's username.
+  if coalesce(array_length(matching_ids, 1), 0) = 0 then
+    raise exception 'Account koasa2546-admin was not found. Create the account first.';
+  elsif array_length(matching_ids, 1) > 1 then
+    raise exception 'Duplicate username koasa2546-admin found. No admin permission was granted. Use one specific Auth user UUID.';
+  end if;
+
+  insert into public.game_admins(user_id)
+  values (matching_ids[1])
+  on conflict (user_id) do nothing;
+end
+$$;
+
+-- Verify the exact account UUID that has admin access.
 select
+  a.user_id,
   coalesce(u.raw_user_meta_data->>'username', split_part(u.email,'@',1)) as admin_username
 from public.game_admins a
 join auth.users u on u.id = a.user_id;
-
