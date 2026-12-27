@@ -291,6 +291,8 @@ const settings=await supabaseClient.from("user_settings").select("*").eq("user_i
 if(settings.data){
 document.getElementById("savedColorInput").value=settings.data.ink_color||"#16c9ff";
 document.getElementById("skinInput").value=settings.data.equipped_skin||"default";
+document.getElementById("teamColor").value=settings.data.ink_color||"#16c9ff";
+document.getElementById("teamColorText").textContent=(settings.data.ink_color||"#16c9ff").toUpperCase();
 }
 }
 function setDashMessage(msg){document.getElementById("saveMessage").textContent=msg;}
@@ -884,6 +886,9 @@ await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"first_mat
 if(patch.matches>=10)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"ten_matches"},{onConflict:"user_id,title_id"});
 if(patch.wins>=10)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"ten_wins"},{onConflict:"user_id,title_id"});
 if(patch.painted_cells>=10000)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"paint_10000"},{onConflict:"user_id,title_id"});
+if(patch.matches>=5)await supabaseClient.from("user_skins").upsert({user_id:uid,skin_id:"neon"},{onConflict:"user_id,skin_id"});
+if(patch.wins>=10)await supabaseClient.from("user_skins").upsert({user_id:uid,skin_id:"ocean"},{onConflict:"user_id,skin_id"});
+if(patch.wins>=25)await supabaseClient.from("user_skins").upsert({user_id:uid,skin_id:"galaxy"},{onConflict:"user_id,skin_id"});
 loadAccountDashboard();
 }
 function finishMatch(){
