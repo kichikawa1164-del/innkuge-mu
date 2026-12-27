@@ -56,46 +56,49 @@ begin
   end if;
 end $$;
 
--- The earliest registered Auth account is the first administrator.
--- Existing accounts: select the earliest created_at (UUID breaks timestamp ties).
--- Future signups: the first account is promoted only if no administrator exists.
--- Admin access is stored by immutable Auth UUID, never by username.
+-- Only the first account registered with username koasa2546-admin becomes administrator.
+-- Admin permission is stored against that account's immutable Auth UUID.
+-- Other usernames are never promoted by this trigger.
 
--- Reset the admin list to the earliest registered account when this setup script is run.
+-- When this setup script is run, select the earliest matching account only.
+-- This also removes any accidental grants from earlier versions of this setup.
 delete from public.game_admins;
 
 insert into public.game_admins(user_id)
 select id
 from auth.users
+where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1))) = 'koasa2546-admin'
 order by created_at asc, id asc
 limit 1
 on conflict (user_id) do nothing;
 
--- Safely promote the first signup when the project has no users/admin yet.
-create or replace function public.grant_first_user_admin()
+create or replace function public.grant_first_named_admin()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
 begin
-  -- Serialize simultaneous first signups to avoid granting admin to multiple users.
-  perform pg_advisory_xact_lock(hashtext('ink-battle-first-admin'));
-  if not exists (select 1 from public.game_admins) then
-    insert into public.game_admins(user_id)
-    values (new.id)
-    on conflict (user_id) do nothing;
+  if lower(coalesce(new.raw_user_meta_data->>'username', split_part(new.email,'@',1))) = 'koasa2546-admin' then
+    -- Serialize simultaneous registrations with this exact username.
+    perform pg_advisory_xact_lock(hashtext('ink-battle-koasa2546-admin'));
+    if not exists (select 1 from public.game_admins) then
+      insert into public.game_admins(user_id)
+      values (new.id)
+      on conflict (user_id) do nothing;
+    end if;
   end if;
   return new;
 end;
 $$;
 
 drop trigger if exists on_auth_user_created_first_admin on auth.users;
-create trigger on_auth_user_created_first_admin
+drop trigger if exists on_auth_user_created_first_named_admin on auth.users;
+create trigger on_auth_user_created_first_named_admin
 after insert on auth.users
-for each row execute function public.grant_first_user_admin();
+for each row execute function public.grant_first_named_admin();
 
--- Verify the current administrator account and UUID.
+-- Verify the account UUID currently holding admin permission.
 select
   a.user_id,
   coalesce(u.raw_user_meta_data->>'username', split_part(u.email,'@',1)) as admin_username,
