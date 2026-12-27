@@ -123,3 +123,12 @@ select p.id,p.username,p.display_name,p.avatar,
        case when s.matches=0 then 0 else round((s.wins::numeric/s.matches)*100,1) end as win_rate
 from public.profiles p join public.player_stats s on s.user_id=p.id
 order by s.wins desc, win_rate desc, s.painted_cells desc;
+
+grant select on public.global_leaderboard to anon, authenticated;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update on public.player_stats to authenticated;
+grant select, insert, update on public.weapon_usage to authenticated;
+grant select, insert, update on public.friend_requests to authenticated;
+grant select, insert, update on public.user_titles to authenticated;
+grant select, insert, update on public.user_skins to authenticated;
+grant select, insert, update on public.user_settings to authenticated;
