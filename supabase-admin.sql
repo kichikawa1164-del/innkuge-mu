@@ -56,9 +56,23 @@ begin
   end if;
 end $$;
 
--- Grant the first admin to the account named koasa2546.
--- This is executed by the project owner in SQL Editor, not by the public website.
+-- Only the separate account named koasa2546-admin is an administrator.
+-- Create/sign in to that account first, then run this SQL in the Supabase SQL Editor.
+-- Remove any previous accidental admin grant from the normal koasa2546 player account.
+delete from public.game_admins
+where user_id in (
+  select id from auth.users
+  where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546'
+);
+
+-- Grant admin access to koasa2546-admin.
 insert into public.game_admins(user_id)
 select id from auth.users
-where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546'
+where lower(coalesce(raw_user_meta_data->>'username', split_part(email,'@',1)))='koasa2546-admin'
 on conflict (user_id) do nothing;
+
+-- Check the result: this should return exactly the admin account's username.
+select
+  coalesce(u.raw_user_meta_data->>'username', split_part(u.email,'@',1)) as admin_username
+from public.game_admins a
+join auth.users u on u.id = a.user_id;
