@@ -50,6 +50,36 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 <div id="accountBar" style="display:none">
 <span id="signedInName"></span>
 <button id="signOutBtn" type="button">ログアウト</button>
+</div><div id="accountDashboard" style="display:none;max-width:900px;margin:12px auto;padding:14px;border:1px solid #54dfff;border-radius:14px;background:#131f30">
+<h2>👤 マイアカウント</h2>
+<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+<button type="button" id="refreshAccountBtn">🔄 更新</button>
+<button type="button" id="toggleDashboardBtn">閉じる</button>
+</div>
+<div id="profilePanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>プロフィール</h3>
+<input id="displayNameInput" maxlength="24" placeholder="表示名">
+<select id="avatarInput"><option>🦑</option><option>🐙</option><option>🐬</option><option>🐳</option><option>🐠</option><option>🦈</option><option>🐢</option><option>🦀</option></select>
+<button type="button" id="saveProfileBtn">プロフィール保存</button>
+</div>
+<div id="statsPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>🏆 戦績・統計</h3><div id="statsText">読み込み中...</div><div id="weaponStats"></div>
+</div>
+<div id="leaderboardPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>🌍 世界ランキング</h3><div id="leaderboardText">読み込み中...</div>
+</div>
+<div id="friendsPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>🤝 フレンド</h3><input id="friendUsername" maxlength="20" placeholder="友達のユーザー名"><button type="button" id="addFriendBtn">申請</button><div id="friendsText"></div>
+</div>
+<div id="titlesPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>🎖️ 称号</h3><div id="titlesText"></div>
+</div>
+<div id="skinsPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>🎨 スキン</h3><select id="skinInput"><option value="default">デフォルト</option><option value="neon">ネオン</option><option value="ocean">オーシャン</option><option value="galaxy">ギャラクシー</option></select><button type="button" id="saveSkinBtn">装備・保存</button><div id="skinsText"></div>
+</div>
+<div id="settingsPanel" style="margin:12px;padding:12px;border:1px solid #31536a;border-radius:10px">
+<h3>💾 セーブ・設定</h3><label>インク色 <input id="savedColorInput" type="color" value="#16c9ff"></label><button type="button" id="saveSettingsBtn">設定を保存</button><div id="saveMessage"></div>
+</div>
 </div>
 
 <div id="lobby">
@@ -120,15 +150,22 @@ authMessage.textContent=message;
 authMessage.style.color=isError?"#ff9b9b":"#ffe66b";
 }
 
+let currentAuthUser=null;
+let currentProfile=null;
 function applyAuthState(user){
+currentAuthUser=user||null;
 if(user){
 signedInUsername=(user.user_metadata&&user.user_metadata.username)||user.email.split("@")[0];
 authPanel.style.display="none";
 accountBar.style.display="block";
+document.getElementById("accountDashboard").style.display="block";
 document.getElementById("signedInName").textContent="ログイン中："+signedInUsername;
 lobby.style.display="block";
+loadAccountDashboard();
 }else{
 signedInUsername="";
+currentProfile=null;
+document.getElementById("accountDashboard").style.display="none";
 authPanel.style.display="block";
 accountBar.style.display="none";
 lobby.style.display="none";
@@ -215,6 +252,110 @@ document.getElementById("signUpBtn").addEventListener("click",signUpAccount);
 document.getElementById("signInBtn").addEventListener("click",signInAccount);
 document.getElementById("signOutBtn").addEventListener("click",signOutAccount);
 initAuth();
+const titleCatalog=[
+{id:"first_match",name:"初陣",desc:"初めて対戦する"},
+{id:"ten_matches",name:"バトル好き",desc:"10試合参加する"},
+{id:"ten_wins",name:"勝利の ink",desc:"10勝する"},
+{id:"paint_10000",name:"塗り職人",desc:"累計10,000マス塗る"}
+];
+const skinCatalog=[
+{id:"default",name:"デフォルト",desc:"基本スキン"},
+{id:"neon",name:"ネオン",desc:"ネオンカラーの見た目"},
+{id:"ocean",name:"オーシャン",desc:"海をイメージした見た目"},
+{id:"galaxy",name:"ギャラクシー",desc:"宇宙をイメージした見た目"}
+];
+async function loadAccountDashboard(){
+if(!currentAuthUser)return;
+const uid=currentAuthUser.id;
+const profileRes=await supabaseClient.from("profiles").select("*").eq("id",uid).maybeSingle();
+if(profileRes.error){setDashMessage("DB設定がまだだよ：supabase-schema.sqlを実行してね。");return;}
+currentProfile=profileRes.data;
+if(currentProfile){
+document.getElementById("displayNameInput").value=currentProfile.display_name||currentProfile.username;
+document.getElementById("avatarInput").value=currentProfile.avatar||"🦑";
+}
+const statsRes=await supabaseClient.from("player_stats").select("*").eq("user_id",uid).maybeSingle();
+if(statsRes.data){
+const s=statsRes.data;
+const rate=s.matches?((s.wins/s.matches)*100).toFixed(1):"0.0";
+document.getElementById("statsText").textContent=`勝利 ${s.wins} / 敗北 ${s.losses} / 引分 ${s.draws} / 試合 ${s.matches} / 勝率 ${rate}% / 塗り ${s.painted_cells}マス`;
+}
+const usage=await supabaseClient.from("weapon_usage").select("*").eq("user_id",uid).order("weapon_id");
+document.getElementById("weaponStats").textContent=usage.data?usage.data.map(x=>names[x.weapon_id]+": "+x.uses+"回").join("　"): "武器使用統計なし";
+const board=await supabaseClient.from("global_leaderboard").select("*").order("wins",{ascending:false}).limit(20);
+document.getElementById("leaderboardText").innerHTML=board.data?board.data.map((x,i)=>`<div>${i+1}位 ${escapeDash(x.avatar)} ${escapeDash(x.display_name||x.username)} — ${x.wins}勝 / 勝率${x.win_rate}%</div>`).join(""):"ランキングを読み込めないよ";
+await loadFriends();
+await loadTitlesAndSkins();
+const settings=await supabaseClient.from("user_settings").select("*").eq("user_id",uid).maybeSingle();
+if(settings.data){
+document.getElementById("savedColorInput").value=settings.data.ink_color||"#16c9ff";
+document.getElementById("skinInput").value=settings.data.equipped_skin||"default";
+}
+}
+function setDashMessage(msg){document.getElementById("saveMessage").textContent=msg;}
+function escapeDash(v){return String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
+async function saveProfile(){
+if(!currentAuthUser)return;
+const display=document.getElementById("displayNameInput").value.trim().slice(0,24);
+const avatar=document.getElementById("avatarInput").value;
+const {error}=await supabaseClient.from("profiles").update({display_name:display,avatar}).eq("id",currentAuthUser.id);
+setDashMessage(error?"保存失敗："+error.message:"プロフィールを保存したよ！");
+}
+async function loadFriends(){
+const uid=currentAuthUser.id;
+const {data,error}=await supabaseClient.from("friend_requests").select("id,sender_id,receiver_id,status,profiles_sender:profiles!friend_requests_sender_id_fkey(username,display_name),profiles_receiver:profiles!friend_requests_receiver_id_fkey(username,display_name)").or("sender_id.eq."+uid+",receiver_id.eq."+uid);
+const box=document.getElementById("friendsText");box.innerHTML="";
+if(error){box.textContent="フレンド情報を読み込めないよ。";return;}
+(data||[]).forEach(row=>{
+const other=row.sender_id===uid?row.profiles_receiver:row.profiles_sender;
+const line=document.createElement("div");
+line.textContent=(other?.display_name||other?.username||"ユーザー")+" — "+(row.status==="accepted"?"フレンド":row.status==="pending"?(row.receiver_id===uid?"申請が届いている":"申請中"):"拒否");
+if(row.status==="pending"&&row.receiver_id===uid){
+const b=document.createElement("button");b.textContent="承認";b.onclick=async()=>{await supabaseClient.from("friend_requests").update({status:"accepted"}).eq("id",row.id);loadFriends();};line.appendChild(b);
+}
+box.appendChild(line);
+});
+}
+async function addFriend(){
+const name=document.getElementById("friendUsername").value.trim().toLowerCase();
+if(!/^[a-z0-9_-]{3,20}$/.test(name)){setDashMessage("ユーザー名を確認してね。");return;}
+const target=await supabaseClient.from("profiles").select("id").eq("username",name).maybeSingle();
+if(!target.data){setDashMessage("そのユーザーが見つからないよ。");return;}
+if(target.data.id===currentAuthUser.id){setDashMessage("自分自身には申請できないよ。");return;}
+const {error}=await supabaseClient.from("friend_requests").insert({sender_id:currentAuthUser.id,receiver_id:target.data.id});
+setDashMessage(error?"申請できなかった（すでに申請済みかも）："+error.message:"フレンド申請を送ったよ！");
+loadFriends();
+}
+async function loadTitlesAndSkins(){
+const uid=currentAuthUser.id;
+const t=await supabaseClient.from("user_titles").select("title_id").eq("user_id",uid);
+const ownedTitles=new Set((t.data||[]).map(x=>x.title_id));
+document.getElementById("titlesText").innerHTML=titleCatalog.map(x=>`<div>${ownedTitles.has(x.id)?"🏅":"🔒"} ${x.name}：${x.desc}</div>`).join("");
+const s=await supabaseClient.from("user_skins").select("skin_id").eq("user_id",uid);
+const ownedSkins=new Set((s.data||[]).map(x=>x.skin_id));
+document.getElementById("skinsText").textContent="所持スキン："+skinCatalog.filter(x=>ownedSkins.has(x.id)).map(x=>x.name).join("、");
+}
+async function saveSkin(){
+const id=document.getElementById("skinInput").value;
+const owned=await supabaseClient.from("user_skins").select("skin_id").eq("user_id",currentAuthUser.id).eq("skin_id",id).maybeSingle();
+if(!owned.data){setDashMessage("このスキンはまだ持っていないよ。");return;}
+const {error}=await supabaseClient.from("user_settings").upsert({user_id:currentAuthUser.id,equipped_skin:id},{onConflict:"user_id"});
+setDashMessage(error?"スキン保存失敗："+error.message:"スキンを装備したよ！");
+}
+async function saveAccountSettings(){
+const inkColor=document.getElementById("savedColorInput").value;
+const skin=document.getElementById("skinInput").value;
+const {error}=await supabaseClient.from("user_settings").upsert({user_id:currentAuthUser.id,ink_color:inkColor,equipped_skin:skin},{onConflict:"user_id"});
+if(!error)document.getElementById("teamColor").value=inkColor;
+setDashMessage(error?"設定保存失敗："+error.message:"設定をクラウドに保存したよ！");
+}
+document.getElementById("refreshAccountBtn").onclick=loadAccountDashboard;
+document.getElementById("toggleDashboardBtn").onclick=()=>{document.getElementById("accountDashboard").style.display="none";};
+document.getElementById("saveProfileBtn").onclick=saveProfile;
+document.getElementById("addFriendBtn").onclick=addFriend;
+document.getElementById("saveSkinBtn").onclick=saveSkin;
+document.getElementById("saveSettingsBtn").onclick=saveAccountSettings;
+
 const lobby=document.getElementById("lobby");
 const game=document.getElementById("game");
 
@@ -586,6 +727,9 @@ return;
 }
 
 lastShot=now;
+if(currentAuthUser){
+supabaseClient.from("weapon_usage").upsert({user_id:currentAuthUser.id,weapon_id:selected,uses:1},{onConflict:"user_id,weapon_id"}).then(async()=>{const r=await supabaseClient.from("weapon_usage").select("uses").eq("user_id",currentAuthUser.id).eq("weapon_id",selected).maybeSingle();if(r.data)await supabaseClient.from("weapon_usage").update({uses:r.data.uses+1}).eq("user_id",currentAuthUser.id).eq("weapon_id",selected);});
+}
 ink-=w.cost;
 updateInkUI();
 
@@ -722,6 +866,21 @@ const left=Math.max(0,Math.ceil((matchEndAt-Date.now())/1000));
 document.getElementById("timer").textContent="残り時間 "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
 }
 
+async function saveFinishedMatch(winner,painted){
+if(!currentAuthUser||aiMode===false&& !connected)return;
+const uid=currentAuthUser.id;
+const stats=await supabaseClient.from("player_stats").select("*").eq("user_id",uid).maybeSingle();
+if(stats.error||!stats.data)return;
+const s=stats.data;
+const won=winner===myId,draw=winner===-1;
+const patch={wins:s.wins+(won?1:0),losses:s.losses+(!won&&!draw?1:0),draws:s.draws+(draw?1:0),matches:s.matches+1,painted_cells:s.painted_cells+painted,updated_at:new Date().toISOString()};
+await supabaseClient.from("player_stats").update(patch).eq("user_id",uid);
+await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"first_match"},{onConflict:"user_id,title_id"});
+if(patch.matches>=10)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"ten_matches"},{onConflict:"user_id,title_id"});
+if(patch.wins>=10)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"ten_wins"},{onConflict:"user_id,title_id"});
+if(patch.painted_cells>=10000)await supabaseClient.from("user_titles").upsert({user_id:uid,title_id:"paint_10000"},{onConflict:"user_id,title_id"});
+loadAccountDashboard();
+}
 function finishMatch(){
 if(gameOver)return;
 gameOver=true;
@@ -730,6 +889,8 @@ const b=map.reduce((n,v)=>n+(v===2?1:0),0);
 const result=document.getElementById("result");
 result.style.display="block";
 result.textContent=a===b?"引き分け！":(a>b?"🔵 青チームの勝ち！":"🟣 紫チームの勝ち！");
+const painted=map.reduce((n,v)=>n+(v===myId+1?1:0),0);
+saveFinishedMatch(a===b?-1:(a>b?0:1),painted);
 document.getElementById("timer").textContent="TIME UP!";
 }
 
