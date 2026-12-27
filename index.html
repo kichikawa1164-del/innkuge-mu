@@ -5,10 +5,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>INK BATTLE ONLINE</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101522;color:white;font-family:Arial,sans-serif;text-align:center}
+#lobby{display:none}
+#authPanel{max-width:440px;margin:24px auto;padding:18px;border:1px solid #54dfff;border-radius:14px;background:#131f30;box-shadow:0 0 18px #007ca855}
+#authPanel input{width:min(90%,320px);display:block;margin:9px auto}
+#authMessage{min-height:24px;color:#ffe66b;font-size:14px}
+#accountBar{margin:8px auto;color:#9defff}
 h1{color:#62eaff;text-shadow:0 0 15px #00cfff}
 button,input{padding:10px;border:1px solid #54dfff;border-radius:8px;background:#18283c;color:white;margin:4px;font-size:15px}
 button{cursor:pointer}
@@ -31,6 +37,20 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 </head>
 <body>
 <h1>INK BATTLE ONLINE</h1>
+<div id="authPanel">
+<h2>アカウント</h2>
+<p>ユーザー名とパスワードで登録・ログイン</p>
+<input id="authUsername" type="text" maxlength="20" minlength="3" autocomplete="username" placeholder="ユーザー名（3～20文字）">
+<input id="authPassword" type="password" minlength="8" autocomplete="current-password" placeholder="パスワード（8文字以上）">
+<button id="signUpBtn" type="button">新規登録</button>
+<button id="signInBtn" type="button">ログイン</button>
+<div id="authMessage">アカウントを作成するか、ログインしてね。</div>
+<p style="font-size:12px;color:#aab8c8">ユーザー名は英数字・_・-のみ。パスワードはSupabase Authで管理されるよ。</p>
+</div>
+<div id="accountBar" style="display:none">
+<span id="signedInName"></span>
+<button id="signOutBtn" type="button">ログアウト</button>
+</div>
 
 <div id="lobby">
 <h2>オンライン対戦</h2>
@@ -74,6 +94,127 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 const canvas=document.getElementById("field");
 const ctx=canvas.getContext("2d");
 const statusBox=document.getElementById("status");
+
+const SUPABASE_URL="https://adgocyildjbqobdcsgyt.supabase.co";
+const SUPABASE_ANON_KEY="sb_publishable__Ij2L8qcPnsGsdWa7LJL6A_igJhLbmf";
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const authPanel=document.getElementById("authPanel");
+const accountBar=document.getElementById("accountBar");
+const authMessage=document.getElementById("authMessage");
+let signedInUsername="";
+
+function usernameEmail(username){
+return username.toLowerCase()+"@users.inkbattle.invalid";
+}
+
+function getUsername(){
+return document.getElementById("authUsername").value.trim().toLowerCase();
+}
+
+function validUsername(username){
+return /^[a-z0-9_-]{3,20}$/.test(username);
+}
+
+function showAuthMessage(message,isError=false){
+authMessage.textContent=message;
+authMessage.style.color=isError?"#ff9b9b":"#ffe66b";
+}
+
+function applyAuthState(user){
+if(user){
+signedInUsername=(user.user_metadata&&user.user_metadata.username)||user.email.split("@")[0];
+authPanel.style.display="none";
+accountBar.style.display="block";
+document.getElementById("signedInName").textContent="ログイン中："+signedInUsername;
+lobby.style.display="block";
+}else{
+signedInUsername="";
+authPanel.style.display="block";
+accountBar.style.display="none";
+lobby.style.display="none";
+game.style.display="none";
+}
+}
+
+async function signUpAccount(){
+const username=getUsername();
+const password=document.getElementById("authPassword").value;
+if(!validUsername(username)){
+showAuthMessage("ユーザー名は半角英数字・_・-の3～20文字にしてね。",true);
+return;
+}
+if(password.length<8){
+showAuthMessage("パスワードは8文字以上にしてね。",true);
+return;
+}
+showAuthMessage("アカウントを作成中...");
+const {data,error}=await supabaseClient.auth.signUp({
+email:usernameEmail(username),
+password,
+options:{data:{username}}
+});
+if(error){
+showAuthMessage("登録できませんでした："+error.message,true);
+return;
+}
+if(data.session){
+applyAuthState(data.user);
+showAuthMessage("登録成功！ゲームを始められるよ。");
+}else{
+showAuthMessage("登録リクエストは完了したよ。SupabaseのConfirm emailがOFFか確認してね。",true);
+}
+}
+
+async function signInAccount(){
+const username=getUsername();
+const password=document.getElementById("authPassword").value;
+if(!validUsername(username)){
+showAuthMessage("ユーザー名は半角英数字・_・-の3～20文字にしてね。",true);
+return;
+}
+if(!password){
+showAuthMessage("パスワードを入力してね。",true);
+return;
+}
+showAuthMessage("ログイン中...");
+const {data,error}=await supabaseClient.auth.signInWithPassword({
+email:usernameEmail(username),
+password
+});
+if(error){
+showAuthMessage("ログインできませんでした。ユーザー名・パスワードを確認してね。",true);
+return;
+}
+applyAuthState(data.user);
+showAuthMessage("ログイン成功！");
+}
+
+async function signOutAccount(){
+const {error}=await supabaseClient.auth.signOut();
+if(error){
+showAuthMessage("ログアウトできませんでした："+error.message,true);
+return;
+}
+applyAuthState(null);
+showAuthMessage("ログアウトしたよ。");
+}
+
+async function initAuth(){
+const {data,error}=await supabaseClient.auth.getSession();
+if(error){
+showAuthMessage("認証状態を確認できませんでした："+error.message,true);
+return;
+}
+applyAuthState(data.session?data.session.user:null);
+supabaseClient.auth.onAuthStateChange((_event,session)=>{
+applyAuthState(session?session.user:null);
+});
+}
+
+document.getElementById("signUpBtn").addEventListener("click",signUpAccount);
+document.getElementById("signInBtn").addEventListener("click",signInAccount);
+document.getElementById("signOutBtn").addEventListener("click",signOutAccount);
+initAuth();
 const lobby=document.getElementById("lobby");
 const game=document.getElementById("game");
 
