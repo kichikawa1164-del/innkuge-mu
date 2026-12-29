@@ -679,6 +679,7 @@ document.getElementById("teamColorText").textContent=colors[myId].toUpperCase();
 
 lobby.style.display="none";
 game.style.display="block";
+document.getElementById("timer").textContent=isHost?"相手の準備信号を待っています...":"ホストの試合開始信号を待っています...";
 
 connection.send({type:"ready"});
 send({type:"color",color:colors[myId]});
@@ -693,7 +694,9 @@ if(data.type==="ready"){
 if(isHost&&!matchStarted){
 const {data:started,error:startError}=await supabaseClient.rpc("start_game_room",{p_room_code:activeRoomCode});
 if(startError||started!==true){
-setStatus("試合開始の登録に失敗："+(startError?.message||"部屋の状態を確認してね"));
+const message="試合開始の登録に失敗："+(startError?.message||"部屋の状態を確認してね");
+setStatus(message);
+document.getElementById("timer").textContent=message;
 return;
 }
 send({type:"initial",map:Array.from(map)});
