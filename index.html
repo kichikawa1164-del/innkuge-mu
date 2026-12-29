@@ -581,26 +581,29 @@ if(peer&&!peer.destroyed)peer.destroy();
 connection=null;connected=false;matchStarted=false;gameOver=false;
 isHost=true;activeRoomCode=code;
 setStatus("Supabaseに部屋を登録中...");
+try{
 const duration=Number(document.getElementById("duration").value);
-const {error:roomError}=await supabaseClient.rpc("create_game_room",{
+const {data:createdRoom,error:roomError}=await supabaseClient.rpc("create_game_room",{
 p_room_code:code,p_duration_seconds:duration
 });
-if(roomError){
-setStatus("部屋を作れなかったよ："+(roomError.message||"コードが使用中かも"));
-return;
+if(roomError)throw roomError;
+if(!createdRoom||!createdRoom.length){
+throw new Error("部屋作成RPCから成功データが返ってこなかったよ。SQLを確認してね。");
 }
-setStatus("通信準備中...");
+setStatus("Supabase登録成功！通信サーバーを準備中...");
 peer=new Peer(undefined,{debug:1});
 peer.on("open",async()=>{
+try{
 const {data,error}=await supabaseClient.rpc("set_game_room_peer",{
 p_room_code:code,p_peer_id:peer.id
 });
-if(error||data!==true){
-setStatus("部屋の通信情報を保存できなかったよ："+(error?.message||"再試行してね"));
-peer.destroy();
-return;
-}
+if(error)throw error;
+if(data!==true)throw new Error("部屋の所有者確認に失敗したよ。ログイン中のアカウントを確認してね。");
 setStatus("部屋作成成功！Supabaseに登録したよ。友達が同じコードで入るのを待っています。");
+}catch(e){
+setStatus("通信情報の保存に失敗："+(e?.message||String(e)));
+if(peer&&!peer.destroyed)peer.destroy();
+}
 });
 peer.on("connection",conn=>{
 if(connection){conn.close();return;}
@@ -611,6 +614,10 @@ peer.on("error",showPeerError);
 peer.on("disconnected",()=>{
 if(!connected)setStatus("通信サーバーとの接続が切れました。再読み込みしてね。");
 });
+}catch(e){
+console.error("createRoom error:",e);
+setStatus("部屋作成エラー："+(e?.message||String(e)));
+}
 }
 
 async function joinRoom(){
