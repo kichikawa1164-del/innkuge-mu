@@ -540,6 +540,7 @@ requestAnimationFrame(draw);
 }
 
 let connectionTimeout=null;
+let activeRoomCode="";
 
 function clearConnectionTimeout(){
 if(connectionTimeout){
@@ -551,8 +552,8 @@ connectionTimeout=null;
 function showPeerError(e){
 const type=e&&e.type?e.type:"unknown";
 const messages={
-"unavailable-id":"この約束コードは使用中です。別のコードで部屋を作ってね。",
-"peer-unavailable":"その部屋が見つかりません。部屋を作った人にコードを確認してね。",
+"unavailable-id":"通信IDが重複しました。もう一度部屋を作ってね。",
+"peer-unavailable":"ホストとの通信を開始できません。部屋を作った人に確認してね。",
 "network":"通信サーバーに接続できません。ネット接続を確認してね。",
 "server-error":"通信サーバーでエラーが発生しました。少し待って再試行してね。",
 "browser-incompatible":"このブラウザーでは通信できません。",
@@ -562,10 +563,14 @@ setStatus(messages[type]||("接続エラー："+type));
 clearConnectionTimeout();
 }
 
-function createRoom(){
+async function createRoom(){
 const code=document.getElementById("roomCode").value.trim();
 if(!validCode(code)){
 setStatus("約束コードは英数字・_・-の3～20文字！");
+return;
+}
+if(!currentAuthUser){
+setStatus("部屋を作るにはログインが必要だよ。");
 return;
 }
 if(!window.Peer){
@@ -574,33 +579,48 @@ return;
 }
 if(peer&&!peer.destroyed)peer.destroy();
 connection=null;connected=false;matchStarted=false;gameOver=false;
-isHost=true;
-setStatus("通信サーバーに接続中...");
-peer=new Peer("inkbattle-"+code,{debug:1});
-
-peer.on("open",()=>{
-setStatus("部屋作成成功！友達が同じコードで入るのを待っています。");
+isHost=true;activeRoomCode=code;
+setStatus("Supabaseに部屋を登録中...");
+const duration=Number(document.getElementById("duration").value);
+const {error:roomError}=await supabaseClient.rpc("create_game_room",{
+p_room_code:code,p_duration_seconds:duration
 });
-
-peer.on("connection",conn=>{
-if(connection){
-conn.close();
+if(roomError){
+setStatus("部屋を作れなかったよ："+(roomError.message||"コードが使用中かも"));
 return;
 }
+setStatus("通信準備中...");
+peer=new Peer(undefined,{debug:1});
+peer.on("open",async()=>{
+const {data,error}=await supabaseClient.rpc("set_game_room_peer",{
+p_room_code:code,p_peer_id:peer.id
+});
+if(error||data!==true){
+setStatus("部屋の通信情報を保存できなかったよ："+(error?.message||"再試行してね"));
+peer.destroy();
+return;
+}
+setStatus("部屋作成成功！Supabaseに登録したよ。友達が同じコードで入るのを待っています。");
+});
+peer.on("connection",conn=>{
+if(connection){conn.close();return;}
 connection=conn;
 setupConnection();
 });
-
 peer.on("error",showPeerError);
 peer.on("disconnected",()=>{
 if(!connected)setStatus("通信サーバーとの接続が切れました。再読み込みしてね。");
 });
 }
 
-function joinRoom(){
+async function joinRoom(){
 const code=document.getElementById("roomCode").value.trim();
 if(!validCode(code)){
 setStatus("約束コードは英数字・_・-の3～20文字！");
+return;
+}
+if(!currentAuthUser){
+setStatus("部屋に入るにはログインが必要だよ。");
 return;
 }
 if(!window.Peer){
@@ -609,22 +629,29 @@ return;
 }
 if(peer&&!peer.destroyed)peer.destroy();
 connection=null;connected=false;matchStarted=false;gameOver=false;
-isHost=false;
-setStatus("通信サーバーに接続中...");
+isHost=false;activeRoomCode=code;
+setStatus("Supabaseで部屋を検索中...");
+const {data:roomData,error:joinError}=await supabaseClient.rpc("join_game_room",{
+p_room_code:code
+});
+if(joinError||!roomData||!roomData.length){
+setStatus("部屋に入れなかったよ："+(joinError?.message||"部屋が見つからないよ"));
+return;
+}
+const hostPeerId=roomData[0].host_peer_id;
+document.getElementById("duration").value=String(roomData[0].duration_seconds);
+setStatus("部屋が見つかったよ。ホストに接続中...");
 peer=new Peer(undefined,{debug:1});
-
 peer.on("open",()=>{
-setStatus("部屋を検索中...");
-connection=peer.connect("inkbattle-"+code,{reliable:true});
+connection=peer.connect(hostPeerId,{reliable:true});
 setupConnection();
 connectionTimeout=setTimeout(()=>{
 if(!connected){
-setStatus("接続できません。部屋を作った人が先に『部屋を作る』を押したか、約束コードが同じか確認してね。");
+setStatus("ホストへの接続がタイムアウトしたよ。もう一度参加してね。");
 if(connection)connection.close();
 }
-},12000);
+},15000);
 });
-
 peer.on("error",showPeerError);
 peer.on("disconnected",()=>{
 if(!connected)setStatus("通信サーバーとの接続が切れました。再読み込みしてね。");
@@ -657,6 +684,11 @@ if(!data||typeof data!=="object")return;
 
 if(data.type==="ready"){
 if(isHost&&!matchStarted){
+const {data:started,error:startError}=await supabaseClient.rpc("start_game_room",{p_room_code:activeRoomCode});
+if(startError||started!==true){
+setStatus("試合開始の登録に失敗："+(startError?.message||"部屋の状態を確認してね"));
+return;
+}
 send({type:"initial",map:Array.from(map)});
 const seconds=Number(document.getElementById("duration").value);
 matchEndAt=Date.now()+seconds*1000;
@@ -981,6 +1013,9 @@ loadAccountDashboard();
 function finishMatch(){
 if(gameOver)return;
 gameOver=true;
+if(activeRoomCode&&currentAuthUser){
+supabaseClient.rpc("finish_game_room",{p_room_code:activeRoomCode});
+}
 const a=map.reduce((n,v)=>n+(v===1?1:0),0);
 const b=map.reduce((n,v)=>n+(v===2?1:0),0);
 const result=document.getElementById("result");
