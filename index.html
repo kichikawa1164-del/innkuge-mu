@@ -679,7 +679,7 @@ setStatus("接続成功！");
 requestAnimationFrame(draw);
 });
 
-connection.on("data",data=>{
+connection.on("data",async data=>{
 if(!data||typeof data!=="object")return;
 
 if(data.type==="ready"){
