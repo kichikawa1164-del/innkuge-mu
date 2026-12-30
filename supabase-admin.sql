@@ -46,6 +46,10 @@ create table if not exists public.cheat_reviews (
 );
 alter table public.cheat_reviews enable row level security;
 
+-- RLS decides which rows admins may access; SQL privileges allow the
+-- authenticated client to issue the SELECT/INSERT/UPDATE requests.
+grant select, insert, update on table public.cheat_reviews to authenticated;
+
 do $$
 begin
   if not exists (select 1 from pg_policies where schemaname='public' and tablename='cheat_reviews' and policyname='Admins manage cheat reviews') then
