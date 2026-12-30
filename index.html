@@ -118,6 +118,10 @@ canvas{background:#252b38;border:3px solid #62eaff;width:min(95vw,900px);touch-a
 
 <div id="game">
 <div id="timer">試合開始待ち</div>
+<div id="readyPanel" style="margin:12px auto;padding:12px;border:1px solid #54dfff;border-radius:12px;max-width:440px">
+<div id="readyStatus" style="margin-bottom:10px">YOU：未準備 ／ FRIEND：未準備</div>
+<button id="readyBtn" type="button" disabled>準備OK！</button>
+</div>
 <div id="result"></div>
 <div id="score">🔵 0%　🟣 0%</div>
 <div id="inkArea">
@@ -543,6 +547,7 @@ let connectionTimeout=null;
 let activeRoomCode="";
 let roomChannel=null;
 let roomRealtimeReady=false;
+let myReady=false,opponentReady=false,startCountdownToken=0;
 
 function clearConnectionTimeout(){
 if(connectionTimeout){
@@ -556,14 +561,16 @@ if(roomChannel){await supabaseClient.removeChannel(roomChannel);roomChannel=null
 roomRealtimeReady=false;
 return await new Promise(resolve=>{
 roomChannel=supabaseClient.channel("ink-room-"+code,{config:{broadcast:{self:false}}})
+.on("broadcast",{event:"ready-status"},({payload})=>{
+if(!payload||typeof payload.ready!=="boolean")return;
+opponentReady=payload.ready;
+updateReadyStatus();
+if(isHost&&myReady&&opponentReady&&!matchStarted)startOnlineMatch();
+})
 .on("broadcast",{event:"match-start"},({payload})=>{
-if(isHost||!payload||!Number.isFinite(payload.endAt)||matchStarted)return;
+if(isHost||!payload||!Number.isFinite(payload.startAt)||matchStarted)return;
 if(Array.isArray(payload.map)&&payload.map.length===map.length)map.set(payload.map);
-matchEndAt=payload.endAt;
-matchStarted=true;
-gameOver=false;
-updateTimer();
-setStatus("試合開始！楽しもう！");
+beginMatchCountdown(payload.startAt);
 })
 .subscribe(status=>{
 if(status==="SUBSCRIBED"){roomRealtimeReady=true;resolve(true);}
@@ -572,6 +579,54 @@ if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED")resolve(fal
 });
 }
 
+function updateReadyStatus(){
+const you=myReady?"準備OK！":"未準備";
+const friend=opponentReady?"準備OK！":"未準備";
+const el=document.getElementById("readyStatus");
+if(el)el.textContent="YOU："+you+" ／ FRIEND："+friend;
+const btn=document.getElementById("readyBtn");
+if(btn){btn.textContent=myReady?"準備OKを取り消す":"準備OK！";btn.disabled=matchStarted;}
+}
+async function setMyReady(){
+if(!connected||!roomChannel||!roomRealtimeReady||matchStarted)return;
+myReady=!myReady;
+updateReadyStatus();
+const {error}=await roomChannel.send({type:"broadcast",event:"ready-status",payload:{ready:myReady}});
+if(error){
+myReady=!myReady;updateReadyStatus();
+setStatus("準備状態を送れなかった："+error.message);
+return;
+}
+if(isHost&&myReady&&opponentReady)startOnlineMatch();
+}
+function beginMatchCountdown(startAt){
+if(matchStarted)return;
+const token=++startCountdownToken;
+const tick=()=>{
+if(token!==startCountdownToken||matchStarted)return;
+const left=startAt-Date.now();
+if(left>0){
+document.getElementById("timer").textContent="試合開始まで "+Math.ceil(left/1000);
+setTimeout(tick,Math.min(200,left));
+return;
+}
+matchStarted=true;gameOver=false;matchEndAt=startAt+Number(document.getElementById("duration").value)*1000;
+document.getElementById("readyBtn").disabled=true;
+document.getElementById("readyStatus").textContent="両プレイヤー準備完了！";
+setStatus("試合開始！楽しもう！");
+updateTimer();
+};
+tick();
+}
+async function startOnlineMatch(){
+if(!isHost||matchStarted||!myReady||!opponentReady||!roomChannel||!roomRealtimeReady)return;
+const seconds=Number(document.getElementById("duration").value);
+const startAt=Date.now()+3000;
+const payload={startAt,map:Array.from(map)};
+const {error}=await roomChannel.send({type:"broadcast",event:"match-start",payload});
+if(error){setStatus("試合開始通知を送れなかった："+error.message);return;}
+beginMatchCountdown(startAt);
+}
 function showPeerError(e){
 const type=e&&e.type?e.type:"unknown";
 const messages={
@@ -692,6 +747,8 @@ if(!connected)setStatus("通信サーバーとの接続が切れました。再�
 });
 }
 
+document.getElementById("readyBtn").onclick=setMyReady;
+
 function setupConnection(){
 connection.on("open",()=>{
 clearConnectionTimeout();
@@ -706,7 +763,10 @@ document.getElementById("teamColorText").textContent=colors[myId].toUpperCase();
 
 lobby.style.display="none";
 game.style.display="block";
-document.getElementById("timer").textContent=isHost?"相手の準備信号を待っています...":"ホストの試合開始信号を待っています...";
+myReady=false;opponentReady=false;
+document.getElementById("readyBtn").disabled=false;
+updateReadyStatus();
+document.getElementById("timer").textContent="2人とも「準備OK！」を押してね";
 
 connection.send({type:"ready"});
 send({type:"color",color:colors[myId]});
@@ -717,28 +777,7 @@ requestAnimationFrame(draw);
 connection.on("data",async data=>{
 if(!data||typeof data!=="object")return;
 
-if(data.type==="ready"){
-if(isHost&&!matchStarted){
-if(!roomChannel||!roomRealtimeReady){
-const message="試合開始通知の準備ができていないよ。部屋を作り直してね。";
-setStatus(message);document.getElementById("timer").textContent=message;return;
-}
-const seconds=Number(document.getElementById("duration").value);
-matchEndAt=Date.now()+seconds*1000;
-matchStarted=true;
-const payload={endAt:matchEndAt,map:Array.from(map)};
-const {error:startError}=await roomChannel.send({type:"broadcast",event:"match-start",payload});
-if(startError){
-matchStarted=false;matchEndAt=0;
-const message="試合開始通知を送れなかった："+startError.message;
-setStatus(message);document.getElementById("timer").textContent=message;return;
-}
-setStatus("試合開始通知を送信したよ！");
-updateTimer();
-}
-}
-
-// 試合開始通知はSupabase Realtimeのmatch-startイベントで受信するよ。
+// 準備OKと試合開始はSupabase Realtimeで同期するよ。
 
 if(data.type==="initial"&&!isHost){
 if(Array.isArray(data.map)&&data.map.length===map.length){
