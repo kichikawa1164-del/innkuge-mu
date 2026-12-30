@@ -541,12 +541,35 @@ requestAnimationFrame(draw);
 
 let connectionTimeout=null;
 let activeRoomCode="";
+let roomChannel=null;
+let roomRealtimeReady=false;
 
 function clearConnectionTimeout(){
 if(connectionTimeout){
 clearTimeout(connectionTimeout);
 connectionTimeout=null;
 }
+}
+
+async function connectRoomRealtime(code){
+if(roomChannel){await supabaseClient.removeChannel(roomChannel);roomChannel=null;}
+roomRealtimeReady=false;
+return await new Promise(resolve=>{
+roomChannel=supabaseClient.channel("ink-room-"+code,{config:{broadcast:{self:false}}})
+.on("broadcast",{event:"match-start"},({payload})=>{
+if(isHost||!payload||!Number.isFinite(payload.endAt)||matchStarted)return;
+if(Array.isArray(payload.map)&&payload.map.length===map.length)map.set(payload.map);
+matchEndAt=payload.endAt;
+matchStarted=true;
+gameOver=false;
+updateTimer();
+setStatus("試合開始！楽しもう！");
+})
+.subscribe(status=>{
+if(status==="SUBSCRIBED"){roomRealtimeReady=true;resolve(true);}
+if(status==="CHANNEL_ERROR"||status==="TIMED_OUT"||status==="CLOSED")resolve(false);
+});
+});
 }
 
 function showPeerError(e){
@@ -594,6 +617,8 @@ setStatus("Supabase登録成功！通信サーバーを準備中...");
 peer=new Peer(undefined,{debug:1});
 peer.on("open",async()=>{
 try{
+const realtimeOk=await connectRoomRealtime(code);
+if(!realtimeOk)throw new Error("Supabase Realtimeに接続できなかったよ。");
 const {data,error}=await supabaseClient.rpc("set_game_room_peer",{
 p_room_code:code,p_peer_id:peer.id
 });
@@ -649,7 +674,9 @@ const hostPeerId=roomData[0].host_peer_id;
 document.getElementById("duration").value=String(roomData[0].duration_seconds);
 setStatus("部屋が見つかったよ。ホストに接続中...");
 peer=new Peer(undefined,{debug:1});
-peer.on("open",()=>{
+peer.on("open",async()=>{
+const realtimeOk=await connectRoomRealtime(code);
+if(!realtimeOk){setStatus("Supabase Realtimeに接続できなかったよ。再読み込みしてね。");return;}
 connection=peer.connect(hostPeerId,{reliable:true});
 setupConnection();
 connectionTimeout=setTimeout(()=>{
@@ -692,27 +719,26 @@ if(!data||typeof data!=="object")return;
 
 if(data.type==="ready"){
 if(isHost&&!matchStarted){
-const {data:started,error:startError}=await supabaseClient.rpc("start_game_room",{p_room_code:activeRoomCode});
-if(startError||started!==true){
-const message="試合開始の登録に失敗："+(startError?.message||"部屋の状態を確認してね");
-setStatus(message);
-document.getElementById("timer").textContent=message;
-return;
+if(!roomChannel||!roomRealtimeReady){
+const message="試合開始通知の準備ができていないよ。部屋を作り直してね。";
+setStatus(message);document.getElementById("timer").textContent=message;return;
 }
-send({type:"initial",map:Array.from(map)});
 const seconds=Number(document.getElementById("duration").value);
 matchEndAt=Date.now()+seconds*1000;
 matchStarted=true;
-send({type:"start",endAt:matchEndAt});
+const payload={endAt:matchEndAt,map:Array.from(map)};
+const {error:startError}=await roomChannel.send({type:"broadcast",event:"match-start",payload});
+if(startError){
+matchStarted=false;matchEndAt=0;
+const message="試合開始通知を送れなかった："+startError.message;
+setStatus(message);document.getElementById("timer").textContent=message;return;
+}
+setStatus("試合開始通知を送信したよ！");
 updateTimer();
 }
 }
 
-if(data.type==="start"&&!isHost&&Number.isFinite(data.endAt)){
-matchEndAt=data.endAt;
-matchStarted=true;
-updateTimer();
-}
+// 試合開始通知はSupabase Realtimeのmatch-startイベントで受信するよ。
 
 if(data.type==="initial"&&!isHost){
 if(Array.isArray(data.map)&&data.map.length===map.length){
